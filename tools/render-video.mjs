@@ -342,6 +342,76 @@ function drawGameFrame(gf) {
   for (const p of st.sparks) { rect(p.x, p.y, 4, 4, C.yellow); }
 }
 
+// ---------- soundtrack (synthesised in plain Node, 44.1 kHz mono) ----------
+// Scenes: soft arp + typing clicks under the prompt, quieter arp and key
+// clicks while coding, a full chiptune loop + near-miss dings during the
+// game, a riser into the CTA, and a three-note jingle on the end card.
+const SR = 44100, DUR_S = 58;
+const audio = new Float32Array(SR * DUR_S);
+function tone(t0, dur, freq, { gain = 0.2, type = "sine", slide = 0 } = {}) {
+  const n0 = Math.floor(t0 * SR), n1 = Math.min(audio.length, Math.floor((t0 + dur) * SR));
+  for (let n = n0; n < n1; n++) {
+    const t = (n - n0) / SR, k = t / dur;
+    const f = freq + slide * k;
+    const ph = 2 * Math.PI * f * t;
+    let v = type === "square" ? Math.sign(Math.sin(ph)) * 0.6 : Math.sin(ph);
+    if (type === "tri") v = (2 / Math.PI) * Math.asin(Math.sin(ph));
+    audio[n] += v * gain * Math.pow(1 - k, 1.6) * Math.min(1, t / 0.008);
+  }
+}
+function click(t0, gain = 0.12) {
+  const n0 = Math.floor(t0 * SR), n1 = Math.min(audio.length, n0 + 900);
+  for (let n = n0; n < n1; n++) audio[n] += (rand() * 2 - 1) * gain * (1 - (n - n0) / 900);
+}
+function noiseHat(t0, gain = 0.05) {
+  const n0 = Math.floor(t0 * SR), n1 = Math.min(audio.length, n0 + 1400);
+  for (let n = n0; n < n1; n++) audio[n] += (rand() * 2 - 1) * gain * Math.pow(1 - (n - n0) / 1400, 2);
+}
+{
+  const eighth = 60 / 116 / 2; // 116 BPM
+  const roots = [110, 87.31, 130.81, 98];               // A2 F2 C3 G2
+  const arpNotes = [220, 261.63, 329.63, 392, 329.63, 261.63]; // A C E G E C
+  // scenes 1-2 (0-22 s): sparse arp, one note per beat, low gain
+  for (let i = 0; i * eighth * 2 < 22; i++) {
+    const t = i * eighth * 2, bar = Math.floor(i / 4) % 4;
+    tone(t, 0.42, arpNotes[i % arpNotes.length] / 2, { gain: 0.10, type: "tri" });
+    if (i % 4 === 0) tone(t, 0.8, roots[bar], { gain: 0.10 });
+  }
+  // typing clicks under the prompt (word times) and the coding lines
+  for (let i = 0; i < 20; i++) click(1.12 + i * 0.34 + rand() * 0.05);
+  codeLines.forEach((_, i) => { const t = 7.7 + i * 0.82; click(t, 0.09); click(t + 0.09, 0.07); click(t + 0.2, 0.06); });
+  // scene 3 (22-52 s): full loop — eighth arp, beat bass, hats
+  for (let i = 0; (T_GAME_START + i * eighth) < T_GAME_END; i++) {
+    const t = T_GAME_START + i * eighth, bar = Math.floor(i / 8) % 4;
+    tone(t, 0.24, arpNotes[i % arpNotes.length], { gain: 0.13, type: "square" });
+    if (i % 2 === 0) tone(t, 0.3, roots[bar], { gain: 0.16 });
+    noiseHat(t, i % 2 ? 0.045 : 0.025);
+  }
+  for (const ev of nearMissEvents) {
+    const t = T_GAME_START + ev.f / FPS;
+    tone(t, 0.18, 880, { gain: 0.16, slide: 440 });
+  }
+  // CTA riser (52-55 s) and the end-card jingle (55-58 s)
+  tone(52, 2.6, 220, { gain: 0.10, slide: 660 });
+  tone(55.15, 0.5, 523.25, { gain: 0.16 });
+  tone(55.5, 0.5, 659.25, { gain: 0.16 });
+  tone(55.85, 1.6, 783.99, { gain: 0.18 });
+  tone(55.85, 1.6, 1046.5, { gain: 0.08 });
+}
+function wavBuffer() {
+  const n = audio.length, buf = Buffer.alloc(44 + n * 2);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write("WAVE", 8);
+  buf.write("fmt ", 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22); buf.writeUInt32LE(SR, 24); buf.writeUInt32LE(SR * 2, 28);
+  buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
+  buf.write("data", 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(-1, Math.min(1, audio[i] * 1.9));
+    buf.writeInt16LE(Math.round(v * 32767 * 0.9), 44 + i * 2);
+  }
+  return buf;
+}
+
 // ---------- ffmpeg plumbing ----------
 function run(cmd, args, feed) {
   return new Promise((resolveP, rejectP) => {
@@ -383,10 +453,13 @@ await run("ffmpeg", [
 ]);
 
 await writeFile(listFile, `file '${part1}'\nfile '${part2}'\n`);
+const joined = join(tmpdir(), `oneprompt-joined-${stamp}.mp4`);
+await run("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", joined]);
+const wavFile = join(tmpdir(), `oneprompt-audio-${stamp}.wav`);
+await writeFile(wavFile, wavBuffer());
 await run("ffmpeg", [
-  "-y", "-f", "concat", "-safe", "0", "-i", listFile,
-  "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-shortest",
-  "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", OUT,
+  "-y", "-i", joined, "-i", wavFile, "-map", "0:v", "-map", "1:a", "-shortest",
+  "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", OUT,
 ]);
-await Promise.all([unlink(part1), unlink(part2), unlink(listFile)]);
+await Promise.all([unlink(part1), unlink(part2), unlink(listFile), unlink(joined), unlink(wavFile)]);
 console.log("wrote", OUT);
