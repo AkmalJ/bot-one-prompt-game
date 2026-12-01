@@ -459,7 +459,8 @@ const wavFile = join(tmpdir(), `oneprompt-audio-${stamp}.wav`);
 await writeFile(wavFile, wavBuffer());
 await run("ffmpeg", [
   "-y", "-i", joined, "-i", wavFile, "-map", "0:v", "-map", "1:a", "-shortest",
-  "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", OUT,
+  "-af", "pan=stereo|c0=c0|c1=c0,loudnorm=I=-16:TP=-1.5",
+  "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", OUT,
 ]);
 await Promise.all([unlink(part1), unlink(part2), unlink(listFile), unlink(joined), unlink(wavFile)]);
 console.log("wrote", OUT);
