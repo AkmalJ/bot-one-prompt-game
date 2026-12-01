@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEON DODGE — built from one prompt</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07030f; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hint {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    color: #9df; font: 14px system-ui, sans-serif; opacity: .75; letter-spacing: .08em;
+    user-select: none; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div id="hint">MOUSE / TOUCH / ARROW KEYS — DODGE THE ROCKS</div>
+<script>
+"use strict";
+// NEON DODGE — a tiny browser game built by an AI coding agent from one prompt:
+// "Make a neon browser game: a spaceship dodging asteroids, faster and faster,
+//  bonus points for near misses."
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+
+let shipY = H / 2, targetY = H / 2;
+let rocks = [], sparks = [], stars = [];
+let score = 0, best = 0, speed = 6, frame = 0, alive = true, shake = 0;
+
+for (let i = 0; i < 140; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * H, s: Math.random() * 2 + 0.4 });
+}
+addEventListener("mousemove", e => { targetY = e.clientY * H / innerHeight; });
+addEventListener("touchmove", e => { targetY = e.touches[0].clientY * H / innerHeight; }, { passive: true });
+addEventListener("keydown", e => {
+  if (e.key === "ArrowUp") targetY -= 60;
+  if (e.key === "ArrowDown") targetY += 60;
+  if (!alive && e.key === " ") restart();
+});
+addEventListener("click", () => { if (!alive) restart(); });
+
+function restart() {
+  rocks = []; sparks = []; score = 0; speed = 6; alive = true; shipY = targetY = H / 2;
+}
+function spawnRock() {
+  const r = 18 + Math.random() * 34;
+  rocks.push({
+    x: W + r, y: Math.random() * H, r,
+    vx: speed * (0.85 + Math.random() * 0.4),
+    rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.04,
+    passed: false,
+    wob: Array.from({ length: 9 }, () => 0.75 + Math.random() * 0.45),
+  });
+}
+function burst(x, y, colour, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.28, v = 1 + Math.random() * 4;
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 22, colour });
+  }
+}
+function step() {
+  frame++;
+  speed = 6 + frame / 300;                       // faster and faster
+  shipY += (targetY - shipY) * 0.18;
+  shipY = Math.max(26, Math.min(H - 26, shipY));
+  if (alive && frame % Math.max(14, 34 - frame / 90) < 1) spawnRock();
+  if (alive) score += speed * 0.12;
+
+  for (const s of stars) { s.x -= s.s * speed * 0.22; if (s.x < 0) { s.x = W; s.y = Math.random() * H; } }
+  for (const r of rocks) {
+    r.x -= r.vx; r.rot += r.vr;
+    if (alive && !r.passed && r.x + r.r < 190) {
+      r.passed = true;
+      const gap = Math.abs(r.y - shipY) - r.r;
+      if (gap < 64) { score += 50; burst(190, shipY, "#ffe14d", 14); }  // near miss!
+    }
+    if (alive && Math.hypot(r.x - 190, r.y - shipY) < r.r + 17) {
+      alive = false; shake = 16; best = Math.max(best, Math.floor(score));
+      burst(190, shipY, "#ff4d6d", 46);
+    }
+  }
+  rocks = rocks.filter(r => r.x + r.r > -10);
+  for (const p of sparks) { p.x += p.vx; p.y += p.vy; p.life--; }
+  sparks = sparks.filter(p => p.life > 0);
+  draw();
+  requestAnimationFrame(step);
+}
+function draw() {
+  ctx.fillStyle = "#07030f"; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (shake) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.88; }
+  ctx.fillStyle = "#cfe9ff";
+  for (const s of stars) ctx.fillRect(s.x, s.y, s.s * 2, s.s);
+  for (const r of rocks) {
+    ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+    ctx.beginPath();
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * 6.283, d = r.r * r.wob[i];
+      i ? ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d) : ctx.moveTo(Math.cos(a) * d, Math.sin(a) * d);
+    }
+    ctx.closePath();
+    ctx.fillStyle = "#3b2b4f"; ctx.fill();
+    ctx.strokeStyle = "#c41c83"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+  }
+  if (alive) {
+    const fx = 168 - Math.random() * 16;
+    ctx.beginPath(); ctx.moveTo(172, shipY); ctx.lineTo(fx, shipY - 8); ctx.lineTo(fx - 14, shipY); ctx.lineTo(fx, shipY + 8);
+    ctx.closePath(); ctx.fillStyle = "#ffb020"; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(226, shipY); ctx.lineTo(178, shipY - 17); ctx.lineTo(190, shipY); ctx.lineTo(178, shipY + 17);
+    ctx.closePath(); ctx.fillStyle = "#19e3ff"; ctx.fill();
+    ctx.strokeStyle = "#eaffff"; ctx.lineWidth = 2; ctx.stroke();
+  }
+  for (const p of sparks) {
+    ctx.globalAlpha = Math.max(0, p.life / 22);
+    ctx.fillStyle = p.colour; ctx.fillRect(p.x, p.y, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#eaffff"; ctx.font = "bold 34px system-ui, sans-serif";
+  ctx.fillText("SCORE " + Math.floor(score), 28, 52);
+  ctx.fillStyle = "#c41c83"; ctx.font = "bold 22px system-ui, sans-serif";
+  ctx.fillText("SPEED x" + (speed / 6).toFixed(1), 28, 86);
+  if (!alive) {
+    ctx.fillStyle = "rgba(7,3,15,.72)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#ff4d6d"; ctx.font = "bold 72px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("WRECKED!", W / 2, H / 2 - 30);
+    ctx.fillStyle = "#eaffff"; ctx.font = "bold 30px system-ui, sans-serif";
+    ctx.fillText("score " + Math.floor(score) + "   best " + best, W / 2, H / 2 + 26);
+    ctx.fillStyle = "#9df"; ctx.font = "22px system-ui, sans-serif";
+    ctx.fillText("click or press SPACE to fly again", W / 2, H / 2 + 70);
+    ctx.textAlign = "left";
+  }
+  ctx.restore();
+}
+step();
+</script>
+</body>
+</html>
